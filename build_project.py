@@ -21,6 +21,7 @@ from sklearn.metrics import mean_squared_error, mean_absolute_error
 VENDOR=Path(__file__).resolve().parent/'vendor'
 sys.path.insert(0,str(VENDOR))
 from openpyxl import Workbook
+from formula_layer import apply_formula_layer
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.drawing.image import Image as XLImage
@@ -274,8 +275,10 @@ def ahp():
     prio,lam,ci,cr=priority(a)
     altp=np.zeros((len(concepts),len(criteria)))
     for j in range(len(criteria)):
-        m3=np.stack([pairwise(PANEL[e,:,j]) for e in range(3)])
-        pmat=np.exp(np.mean(np.log(m3),axis=0));altp[:,j]=priority(pmat)[0]
+        # Exact reciprocal ratios from each panel's alternative scores;
+        # geometric aggregation yields the collective alternative priorities.
+        panelp=np.stack([PANEL[e,:,j]/PANEL[e,:,j].sum() for e in range(3)])
+        pmat=np.exp(np.mean(np.log(panelp),axis=0));altp[:,j]=pmat/pmat.sum()
     total=altp@prio
     return a,prio,lam,ci,cr,altp,total
 
@@ -400,6 +403,7 @@ def make_workbook():
     winner=alts[int(np.argmax(cc))]
     l4.append(['Победитель',winner])
     l4.append(['Интерпретация',f'Для магазина одежды при заданных оценках и весах наивысший коэффициент близости у варианта «{winner}». Оценки каналов — учебные; их следует сверить с командой.'])
+    apply_formula_layer(wb)
     # Workbook formatting.
     for sh in wb.worksheets:
         sh.sheet_view.showGridLines=False;sh.freeze_panes='A3';sh.sheet_properties.pageSetUpPr.fitToPage=True;sh.page_setup.fitToWidth=1
@@ -411,8 +415,12 @@ def make_workbook():
             for c in row:
                 c.font=Font(name='Aptos',size=10,color='1F2937');c.alignment=Alignment(wrap_text=True,vertical='top')
                 if c.row%2==0:c.fill=PatternFill('solid',fgColor='F1F5F9')
+        if sh.title=='01b_Фаза1_Матрица':
+            for c in sh[10]:c.fill=PatternFill('solid',fgColor='CCFBF1');c.font=Font(name='Aptos',size=10,bold=True,color='0F172A')
+            for c in sh[11]:c.fill=PatternFill('solid',fgColor='0F766E');c.font=Font(name='Aptos',size=10,bold=True,color='FFFFFF');c.alignment=Alignment(wrap_text=True,vertical='center')
+            sh.row_dimensions[11].height=42
         for col in range(1,sh.max_column+1):
-            width=max(12,min(42,max([len(str(sh.cell(r,col).value or '')) for r in range(1,min(sh.max_row,60)+1)]+[10])+2))
+            width=max(12,min(42,max([len(str(sh.cell(r,col).value or '')) if not (isinstance(sh.cell(r,col).value,str) and sh.cell(r,col).value.startswith('=')) else 0 for r in range(1,min(sh.max_row,60)+1)]+[10])+2))
             sh.column_dimensions[get_column_letter(col)].width=width
         sh.auto_filter.ref=sh.dimensions
     wb.calculation.fullCalcOnLoad=True;wb.calculation.forceFullCalc=True;wb.calculation.calcMode='auto'
