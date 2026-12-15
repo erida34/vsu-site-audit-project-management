@@ -1,0 +1,35 @@
+@startuml
+left to right direction
+actor Аналитик
+actor "Веб-сайт" as Website
+rectangle "Парсер-анализатор сайтов" {
+  usecase "Добавить сайт и URL" as UC01
+  usecase "Выполнить HTTP-запрос" as UC02
+  usecase "Проверить статус и заголовки" as UC03
+  usecase "Разобрать цепочку редиректов" as UC04
+  usecase "Извлечь title и description" as UC05
+  usecase "Проверить заголовки H1–H6" as UC06
+  usecase "Найти битые ссылки" as UC07
+  usecase "Проверить robots.txt и sitemap" as UC08
+  usecase "Найти пропущенные SEO-поля" as UC09
+  usecase "Извлечь текст и метрики страницы" as UC10
+  usecase "Сформировать отчёт XLSX/CSV" as UC11
+  usecase "Сравнить результаты сканирования" as UC12
+ }
+Аналитик -- UC01
+Аналитик -- UC02
+Аналитик -- UC03
+Аналитик -- UC04
+Аналитик -- UC05
+Аналитик -- UC06
+Аналитик -- UC07
+Аналитик -- UC08
+Аналитик -- UC09
+Аналитик -- UC10
+Аналитик -- UC11
+Аналитик -- UC12
+Website -- UC02
+Website -- UC04
+Website -- UC07
+Website -- UC08
+@enduml

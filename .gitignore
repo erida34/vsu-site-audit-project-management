@@ -1,0 +1,9 @@
+# Course source files and downloaded dataset are not mirrored into the public repo.
+/Исходные задания/
+
+# Temporary Office files and local render outputs
+~$*.xlsx
+~$*.docx
+*.pdf
+*.tmp
+__pycache__/
