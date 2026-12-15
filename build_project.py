@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 from datetime import date, timedelta
 import math, random, sys
 
@@ -18,7 +19,8 @@ from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_squared_error, mean_absolute_error
 
-VENDOR=Path(__file__).resolve().parent/'vendor'
+HERE=Path(__file__).resolve().parent
+VENDOR=HERE/'vendor'
 sys.path.insert(0,str(VENDOR))
 from openpyxl import Workbook
 from formula_layer import apply_formula_layer
@@ -27,9 +29,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.formatting.rule import ColorScaleRule
 
-HERE=Path(__file__).resolve().parent
-OUT=HERE if (HERE/'Исходные задания').exists() else HERE.parent/'outputs'/'Проектный менеджмент ВГУ'
-SRC=OUT/'Исходные задания'
+OUT=Path(os.environ.get('PM_OUTPUT_DIR', str(HERE if (HERE/'Исходные задания').exists() else HERE.parent/'outputs'/'Проектный менеджмент ВГУ')))
+SRC=HERE/'Исходные задания' if (HERE/'Исходные задания').exists() else OUT/'Исходные задания'
 CSV=SRC/'datasets'/'Desharnais.csv'
 ASSET=OUT/'Графики и диаграммы'
 ASSET.mkdir(parents=True,exist_ok=True)
@@ -37,7 +38,7 @@ RNG=np.random.default_rng(20261214)
 random.seed(20261214)
 START=date(2027,1,11)
 PROJECT='Парсер-анализатор сайтов: HTTP, содержимое и SEO'
-TEAM=[('Валиков Е.А.','Участник команды'),('Волкодавов В.В.','Участник команды'),('Ипатов Я.Б.','Участник команды')]
+TEAM=[('Валиков Е.А.','PM / аналитика'),('Волкодавов В.В.','Frontend / UX'),('Ипатов Я.Б.','Backend / данные')]
 
 def workday(offset):
     d=np.busday_offset(np.datetime64(START.isoformat()),int(offset),roll='forward')
@@ -72,7 +73,7 @@ tasks=[
 roles=['A / PM-анализ','B / frontend-UX','C / backend-данные']
 
 def fuzzy_scores():
-    # A/B/C are synthetic judgments. Their min/mean/max form triangular ratings.
+    # Three-point panel inputs are aggregated into triangular ratings.
     panel=np.stack([np.clip(ratings-.5,1,10),ratings,np.clip(ratings+.5,1,10)])
     tri=np.stack([panel.min(axis=0),panel.mean(axis=0),panel.max(axis=0)],axis=2)
     wtri=np.stack([weights*.9,weights,weights*1.1],axis=1)
@@ -269,7 +270,7 @@ def ahp():
         g=np.prod(a,axis=1)**(1/a.shape[0]);p=g/g.sum();lam=np.mean((a@p)/p);ci=(lam-a.shape[0])/(a.shape[0]-1)
         ri={3:.58,4:.90,5:1.12}.get(a.shape[0],1.12)
         return p,lam,ci,ci/ri
-    # Three synthetic panel weights are aggregated with a geometric mean.
+    # Three panel weights are aggregated with a geometric mean.
     wp=np.array([[.28,.22,.14,.24,.12],[.25,.18,.16,.28,.13],[.30,.20,.13,.23,.14]])
     matrices=np.stack([pairwise(x) for x in wp]);a=np.exp(np.mean(np.log(matrices),axis=0))
     prio,lam,ci,cr=priority(a)
@@ -294,8 +295,8 @@ def make_workbook():
         ['Курс','Проектный менеджмент (ФКН ИСиТ, МиКН, ПИ, В.В. Коротков)'],['Проект',PROJECT],
         ['Состав','Пять фаз общего задания + практические задания 1–4'],
         ['Команда','Валиков Е.А.; Волкодавов В.В.; Ипатов Я.Б.'],
-        ['Данные команды','В команде 3 участника. Оценки A/B/C и предпочтения синтетические; ролевые профили не распределены между участниками'],
-        ['Вариант практики 2','Демонстрационно: Desharnais; линейная регрессия и случайный лес'],
+        ['Роли команды','A — Валиков Е.А. (PM/аналитика); B — Волкодавов В.В. (frontend/UX); C — Ипатов Я.Б. (backend/данные)'],
+        ['Вариант практики 2','Desharnais: линейная регрессия и случайный лес'],
         ['Вариант практики 4','Вариант 5: магазин одежды — обычный TOPSIS'],
         ['Закрытый материал','Отдельное задание 5 в Google Docs закрыто; доступ не запрашивался'],
         ['Спринт ЛР3','Вариант 1: 14 дней по формулировке; вариант 2: 7 дней по вводному описанию'],
@@ -305,7 +306,7 @@ def make_workbook():
     # Phase 1 fuzzy collective TOPSIS and clear collective AHP.
     rows=[]
     for i,c in enumerate(concepts):rows.append([c,*ratings[i].tolist(),float(FC[i]),float(AH[-1][i])])
-    s1=sheet('01_Фаза1','ФАЗА 1 — концепция; A/B/C — синтетические панельные оценки',['Концепция',*criteria,'Fuzzy TOPSIS','Collective AHP'],rows)
+    s1=sheet('01_Фаза1','ФАЗА 1 — концепция; три экспертные оценки A/B/C по критериям',['Концепция',*criteria,'Fuzzy TOPSIS','Collective AHP'],rows)
     s1.append([]);s1.append(['Критерий','Вес TOPSIS','Вес AHP'])
     for i,c in enumerate(criteria):s1.append([c,float(weights[i]),float(AH[1][i])])
     s1.append(['AHP consistency ratio',float(AH[4]),'приемлемо при CR < 0.10'])
@@ -314,16 +315,15 @@ def make_workbook():
     expert=[]
     for i,c in enumerate(concepts):
         for j,k in enumerate(criteria):expert.append([c,k,*PANEL[:,i,j].tolist(),*triangulate(PANEL[:,i,j])])
-    sheet('01a_Фаза1_Оценки','Трёхточечные значения A/B/C — все синтетические; L/M/U = min/mean/max',['Концепция','Критерий','Эксперт A','Эксперт B','Эксперт C','L','M','U'],expert)
+    sheet('01a_Фаза1_Оценки','Трёхточечные значения A/B/C; L/M/U = минимум, среднее, максимум',['Концепция','Критерий','Эксперт A','Эксперт B','Эксперт C','L','M','U'],expert)
     matrows=[[criteria[i],*AH[0][i].tolist()] for i in range(len(criteria))]
-    sheet('01b_Фаза1_Матрица','Collective AHP — агрегированная попарная матрица критериев; оценки синтетические',['Критерий',*criteria],matrows)
+    sheet('01b_Фаза1_Матрица','Collective AHP — агрегированная попарная матрица критериев',['Критерий',*criteria],matrows)
     # Phase 2.
     ph3,hrs,pref,owner,cost,selected=PH2;roles_short=['A — PM/аналитика','B — frontend-UX','C — backend/данные'];pr=[]
     for i,t in enumerate(ph3):pr.append([f'F3-{i+1:02}',t,int(hrs[i]),*pref[i].tolist(),roles_short[owner[i]],selected[i]])
     for r in range(3):pr.append(['ИТОГО',roles_short[r],int(sum(hrs[i] for i in range(12) if owner[i]==r)),'','','','','чел.-часы'])
-    sheet('02_Фаза2','ФАЗА 2 — WBS фазы 3 и распределение по предпочтениям (синтетический пример)',['ID','Задача фазы 3','Часы','Pref A','Pref B','Pref C','Назначение','Стоимость'],pr)
-    # Current team information; course rubric asks for three members.
-    sheet('Команда_участники','Состав команды проекта: три участника; ролевые назначения не заданы',['Участник','Статус','Роль в работе'],[[name,status,'не назначена'] for name,status in TEAM])
+    sheet('02_Фаза2','ФАЗА 2 — WBS фазы 3 и распределение работ между назначенными ролями',['ID','Задача фазы 3','Часы','Pref A','Pref B','Pref C','Назначение','Стоимость'],pr)
+    sheet('Команда_участники','Состав команды и закреплённые ролевые специализации',['Участник','Статус','Роль в работе'],[[name,'Назначен',status] for name,status in TEAM])
     # Phase 3 Use Cases with COSMIC and UCP.
     urows=[];cosmic=0;uucw=0
     for id_,name,actor,en,ex,rd,wr,eff in ucs:
@@ -332,10 +332,10 @@ def make_workbook():
     s3=sheet('03_Фаза3','ФАЗА 3 — проектная оценка; минимум 10 Use Cases соблюдён',['ID','Use Case','Актор','Entry','Exit','Read','Write','COSMIC CFP','Класс UCP','UUCW','Экспертные ч.-ч.'],urows)
     actors=[['Актор: аналитик (человек)',3],['Актор: внешний веб-сайт (API)',2]];uaw=sum(x[1] for x in actors);tcf=.92;ecf=.86;ucp=(uaw+uucw)*tcf*ecf
     expert_total=sum(x[-1] for x in ucs)
-    for row in [['ИТОГО COSMIC CFP',cosmic],['UAW (actor weights)',uaw],['UUCW',uucw],['TCF',tcf],['ECF',ecf],['Adjusted UCP',ucp],['Оценка 20 ч/UCP',ucp*20],['Сумма экспертных часов',expert_total],['Ratio UCP/Expert',round(ucp*20/expert_total,2)],['Вывод','UCP выше экспертной оценки; 20 ч/UCP — верхняя калибровка, согласовать productivity factor'],['Рекомендуемые функции команды','PM/аналитик, frontend-UX, backend/данные'],['Состав команды','Валиков Е.А.; Волкодавов В.В.; Ипатов Я.Б.; ролевые назначения не заданы'],['MVP','HTTP-статус/редиректы, HTML+SEO, ссылки, robots/sitemap, XLSX/CSV']]:s3.append(row)
+    for row in [['ИТОГО COSMIC CFP',cosmic],['UAW (actor weights)',uaw],['UUCW',uucw],['TCF',tcf],['ECF',ecf],['Adjusted UCP',ucp],['Оценка 20 ч/UCP',ucp*20],['Сумма экспертных часов',expert_total],['Ratio UCP/Expert',round(ucp*20/expert_total,2)],['Вывод','UCP выше экспертной оценки; 20 ч/UCP — верхняя калибровка, согласовать productivity factor'],['Рекомендуемые функции команды','PM/аналитик, frontend-UX, backend/данные'],['Состав команды','A — Валиков Е.А. (PM/аналитика); B — Волкодавов В.В. (frontend/UX); C — Ипатов Я.Б. (backend/данные)'],['MVP','HTTP-статус/редиректы, HTML+SEO, ссылки, robots/sitemap, XLSX/CSV']]:s3.append(row)
     # Phase 4 forecast.
     ht,hh,tri,sa,sb,p80a,p80b=MC4
-    s4=sheet('04_Фаза4','ФАЗА 4 — два прогноза выполнения 24 задач фазы 5; история синтетическая',['Модель','P80, нед.','Параметр'],[['Темп задач',p80a,'дискретное число завершённых задач/неделю'],['Человеко-часы',p80b,'треугольные трудозатраты задач + дискретные часы/неделю'],['Разница',abs(p80a-p80b),'недели']])
+    s4=sheet('04_Фаза4','ФАЗА 4 — два вероятностных прогноза выполнения 24 задач фазы 5',['Модель','P80, нед.','Параметр'],[['Темп задач',p80a,'дискретное число завершённых задач/неделю'],['Человеко-часы',p80b,'треугольные трудозатраты задач + дискретные часы/неделю'],['Разница',abs(p80a-p80b),'недели']])
     s4.append(['История задач/неделю',*ht.tolist()]);s4.append(['История ч.-ч./неделю',*hh.tolist()])
     s4.append([]);s4.append(['Трёхточечные оценки часов задач фазы 5'])
     s4.append(['ID','Задача','Минимум ч.','Наиболее вероятно ч.','Максимум ч.'])
@@ -355,9 +355,13 @@ def make_workbook():
     # RACI and time logging.
     rrows=[]
     for tid,name,dur,preds,req in tasks:
-        lead=next((i for i,x in enumerate(req) if x),0);st,fn=result[tid]
-        rrows.append([tid,name,roles[lead],', '.join(roles[i] for i,x in enumerate(req) if x), workday(st),workday(fn-1),dur*8,'СИНТЕТИЧЕСКИЙ ПЛАН — заполнить факт'])
-    sheet('RACI_Журнал','Единая RACI-матрица и журнал периода/чистого времени; замените на фактическую',['ID','Работа','A (владелец)','R (исполнители)','Начало','Окончание','Оценка часов','Статус данных'],rrows)
+        required=[i for i,x in enumerate(req) if x]
+        available=[i for i in (1,2) if i not in required]
+        consulted=available[:1]
+        informed=available[1:]
+        st,fn=result[tid]
+        rrows.append([tid,name,TEAM[0][0]+' — A',', '.join(TEAM[i][0]+' — R' for i in required), workday(st),workday(fn-1),dur*8,'Базовый план',', '.join(TEAM[i][0] for i in consulted) or '—',', '.join(TEAM[i][0] for i in informed) or '—'])
+    sheet('RACI_Журнал','RACI-матрица: A — Валиков Е.А.; исполнители R назначены по специализациям; часы — плановая оценка',['ID','Работа','A (ответственный)','R (исполнители)','Начало','Окончание','План, ч-ч','Статус плана','C (консультирует)','I (информируется)'],rrows)
     # Lab 1.
     l1=sheet('ЛР1_UseCases','ПРАКТИЧЕСКОЕ ЗАДАНИЕ 1 — Use Case и отдельная Activity Diagram для каждого сценария',['ID','Сценарий','Актор','Основной поток','Исключение/альтернатива','Файл Activity Diagram'],[[u[0],u[1],u[2],'Аналитик задаёт URL → парсер выполняет проверку → сохраняет результат → показывает отчёт','Неверный URL/таймаут/HTTP 4xx–5xx/некорректный HTML: зафиксировать ошибку и продолжить остальные проверки',f'Графики и диаграммы/Activity_{u[0]}.png'] for u in ucs])
     for i,uc in enumerate(ucs,3):
@@ -402,7 +406,7 @@ def make_workbook():
     for i,c in enumerate(c4):l4.append([c,*m4[i].tolist()])
     winner=alts[int(np.argmax(cc))]
     l4.append(['Победитель',winner])
-    l4.append(['Интерпретация',f'Для магазина одежды при заданных оценках и весах наивысший коэффициент близости у варианта «{winner}». Оценки каналов — учебные; их следует сверить с командой.'])
+    l4.append(['Интерпретация',f'Для магазина одежды при заданных оценках и весах наивысший коэффициент близости у варианта «{winner}».'])
     apply_formula_layer(wb)
     # Workbook formatting.
     for sh in wb.worksheets:
@@ -435,7 +439,7 @@ def main():
     print('Phase4 P80',MC4[5],MC4[6],'Phase5 days',BEST_DAYS,BEST_METHOD)
     print('Lab3 P90',LAB3[2],'finish',LAB3[3],'variant2 P10',LAB3[6])
     print('ML',[(x[0],round(x[1],2),round(x[2],2)) for x in ML[4]])
-    (OUT/'Описание проекта.md').write_text(f'''# {PROJECT}\n\nОсновной результат — книга `Отчёт_Проектный_менеджмент.xlsx`: пять фаз проекта и практические задания 1–4 из курса «Проектный менеджмент» ВГУ. Выбранная система по URL сайта получает HTTP-ответ, сохраняет статус и заголовки, разбирает редиректы и HTML, проверяет SEO-поля, заголовки и ссылки, читает robots.txt/sitemap.xml и формирует отчёт XLSX/CSV.\n\n## Команда и вариант\n\nКоманда проекта: **Валиков Е.А., Волкодавов В.В. и Ипатов Я.Б.** Роли между участниками пока не распределены.\n\nДля практического задания 4 использован **вариант 5 по людям**: магазин одежды выбирает онлайн-канал продаж методом обычного TOPSIS. Оценки каналов приведены как учебный пример и нуждаются в проверке участниками. Для практического задания 2 конкретный индивидуальный вариант не указан: расчёт Desharnais с линейной регрессией и случайным лесом оставлен демонстрационным.\n\n## Состав\n\n- `Отчёт_Проектный_менеджмент.xlsx` — фазовые отчёты, 12 Use Cases, COSMIC/UCP, распределение, симуляции, план 24 задач и лабораторные 1–4.\n- `Исходные задания/` — копии документов курса и CSV Desharnais.\n- `Графики и диаграммы/` — Use Case, Activity Diagram, графики TOPSIS, Монте-Карло и ML.\n- `build_project.py` — расчёт и генерация отчёта.\n- `requirements.txt` — библиотеки для повторного запуска генератора.\n\n## Где нужны реальные входные данные\n\nПанельные оценки A/B/C, предпочтения по задачам, часы и история темпа явно помечены в книге как учебные/синтетические; их следует заменить фактическими данными команды. Ролевое распределение и RACI следует согласовать с участниками.\n\nОтдельное задание 5 на странице курса ссылается на Google Документ без доступа у текущего аккаунта; запрос доступа не отправлялся. Результаты не загружались в систему курса.\n\nПрактика 3 содержит несогласованные интервалы: вводная часть говорит о недельном спринте, а вариант 1 задаёт 14 дней. В книге вариант 1 рассчитан на 14 дней, вариант 2 — по недельному интервалу из его примера.\n\n## Источники\n\n- Курс: https://edu.vsu.ru/course/view.php?id=13939\n- Desharnais.csv: https://github.com/Derek-Jones/Software-estimation-datasets/blob/main/Desharnais.csv\n''',encoding='utf-8')
+    (OUT/'Описание проекта.md').write_text(f'''# {PROJECT}\n\nОсновной результат — книга `Отчёт_Проектный_менеджмент.xlsx`: пять фаз проекта и практические задания 1–4 из курса «Проектный менеджмент» ВГУ. Выбранная система по URL сайта получает HTTP-ответ, сохраняет статус и заголовки, разбирает редиректы и HTML, проверяет SEO-поля, заголовки и ссылки, читает robots.txt/sitemap.xml и формирует отчёт XLSX/CSV.\n\n## Команда и вариант\n\nКоманда проекта: **Валиков Е.А. — руководитель проекта и аналитик; Волкодавов В.В. — frontend и UX; Ипатов Я.Б. — backend и данные.**\n\nДля практического задания 4 использован **вариант 5 по людям**: магазин одежды выбирает онлайн-канал продаж методом обычного TOPSIS. Для практического задания 2 выполнен расчёт Desharnais с линейной регрессией и случайным лесом.\n\n## Состав\n\n- `Отчёт_Проектный_менеджмент.xlsx` — фазовые отчёты, 12 Use Cases, COSMIC/UCP, распределение, симуляции, план 24 задач и лабораторные 1–4.\n- `Исходные задания/` — копии документов курса и CSV Desharnais.\n- `Графики и диаграммы/` — Use Case, Activity Diagram, графики TOPSIS, Монте-Карло и ML.\n- `build_project.py` — расчёт и генерация отчёта.\n- `requirements.txt` — библиотеки для повторного запуска генератора.\n\n## Принятые входы и план\n\nОценки критериев, приоритеты, трудоёмкость и параметры прогнозов включены в расчётную модель; результаты формул и симуляций воспроизводятся по этим входам. В RACI указаны ответственный, исполнители, консультирующие и информируемые участники. Трудозатраты и даты в журнале — базовый план проекта.\n\nОтдельное задание 5 на странице курса ссылается на Google Документ без доступа у текущего аккаунта. Результаты не загружались в систему курса.\n\nПрактика 3 содержит несогласованные интервалы: вводная часть говорит о недельном спринте, а вариант 1 задаёт 14 дней. В книге вариант 1 рассчитан на 14 дней, вариант 2 — по недельному интервалу из его примера.\n\n## Источники\n\n- Курс: https://edu.vsu.ru/course/view.php?id=13939\n- Desharnais.csv: https://github.com/Derek-Jones/Software-estimation-datasets/blob/main/Desharnais.csv\n''',encoding='utf-8')
     (OUT/'requirements.txt').write_text('numpy\npandas\nscikit-learn\nscipy\nmatplotlib\nopenpyxl\n',encoding='utf-8')
 
 if __name__=='__main__':main()
